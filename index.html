@@ -61,7 +61,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 <dialog id="dkey">
   <div style="font-weight:700;margin-bottom:8px">Fiş okuma ayarı</div>
   <label>Sağlayıcı</label>
-  <select id="prov"><option value="anthropic">Anthropic (Claude)</option><option value="nvidia">NVIDIA (build.nvidia.com)</option></select>
+  <select id="prov"><option value="anthropic">Anthropic (Claude)</option><option value="nvidia">NVIDIA (build.nvidia.com)</option><option value="gemini">Google Gemini (AI Studio)</option></select>
   <label>API anahtarı</label>
   <input id="keyin" type="password" autocomplete="off" placeholder="anahtar">
   <div id="mw"><label>Model</label>
@@ -70,6 +70,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
   <textarea id="mlist" rows="7" autocomplete="off" spellcheck="false" style="width:100%;padding:9px;border:1px solid var(--bd);border-radius:10px;background:var(--bg);color:var(--tx);font:13px/1.4 monospace;margin:4px 0 8px"></textarea>
   <button id="mreset" style="margin-bottom:8px">Varsayılan listeye dön</button></div>
   <div id="pxw"><label>Proxy adresi (NVIDIA için, isteğe bağlı)</label><input id="pxin" placeholder="https://xxxx.workers.dev" autocomplete="off"></div>
+  <label style="display:flex;gap:8px;align-items:center;margin:4px 0 8px"><input type="checkbox" id="auto" style="width:auto;margin:0"> Hata olursa, anahtarı kayıtlı diğer ücretsiz sağlayıcıya (NVIDIA / Gemini) geç</label>
   <div id="keyhint" class="mut" style="margin-bottom:10px"></div>
   <div class="row sp"><button id="keyx">Kapat</button><button class="p" id="keys">Kaydet</button></div>
 </dialog>
@@ -114,77 +115,128 @@ async function savePrefs(){
   try{localStorage.setItem("harcama_prefs",JSON.stringify(P))}catch(e){}
   if(prefDoc){try{await prefDoc.set({json:JSON.stringify(P)})}catch(e){}}
 }
-const DEFM={anthropic:"claude-sonnet-5-5",nvidia:"nvidia/nemotron-3.5-super-vl-120b-a12b"};
-const DEFL=["nvidia/nemotron-3.5-super-vl-120b-a12b","stepfun-ai/step-5-preview","nvidia/nemotron-3-nano-omni-30b-a3b-reasoning","meta/llama-3.2-90b-vision-instruct","microsoft/phi-3-vision-128k-instruct","nvidia/cosmos-reason2-8b","meta/llama-3.2-11b-vision-instruct"];
+const PN={anthropic:"Anthropic",nvidia:"NVIDIA",gemini:"Gemini"};
+const DEFM={anthropic:"claude-sonnet-5-5"};
+const DEFLS={
+  nvidia:["nvidia/nemotron-3.5-super-vl-120b-a12b","nvidia/nemotron-3-nano-omni-30b-a3b-reasoning","meta/llama-3.2-90b-vision-instruct","microsoft/phi-3-vision-128k-instruct","nvidia/cosmos-reason2-8b","meta/llama-3.2-11b-vision-instruct","stepfun-ai/step-5-preview"],
+  gemini:["gemini-3.5-flash","gemini-2.5-flash","gemini-2.5-flash-lite"]
+};
 let USED="";
-const MODS={anthropic:["claude-sonnet-5-5","claude-haiku-5-5","claude-opus-5-5"],nvidia:["meta/llama-3.2-11b-vision-instruct","qwen/qwen3.5-397b-a17b","moonshotai/kimi-k2.5"]};
-const HINT={anthropic:"console.anthropic.com adresinden alınır. Kullandıkça ücretlendirilir.",nvidia:"build.nvidia.com'da ücretsiz hesapla alınır (nvapi- ile başlar). Tarayıcı erişimini engellerse çalışmayabilir; o zaman Anthropic'e dön."};
+const MODS={anthropic:["claude-sonnet-5-5","claude-haiku-5-5","claude-opus-5-5"]};
+const HINT={
+  anthropic:"console.anthropic.com adresinden alınır. Kullandıkça ücretlendirilir.",
+  nvidia:"build.nvidia.com'da ücretsiz hesapla alınır (nvapi- ile başlar). Tarayıcı erişimini engellediği için çoğu zaman Proxy adresi gerekir.",
+  gemini:"aistudio.google.com adresinde \"Get API key\" ile ücretsiz alınır. Ücretsiz katmanda gönderdiğin içerik Google tarafından ürün geliştirmede kullanılabilir; fişlerinde kişisel bilgi varsa bunu düşün."
+};
 const ls=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch(e){return d}};
 const lsset=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-let CFG={prov:ls("harcama_prov","anthropic"),keys:ls("harcama_keys",{}),models:ls("harcama_models",{}),proxy:ls("harcama_proxy",""),list:ls("harcama_list",null)};
-const nvList=()=>CFG.list&&CFG.list.length?CFG.list:DEFL;
+let CFG={prov:ls("harcama_prov","anthropic"),keys:ls("harcama_keys",{}),models:ls("harcama_models",{}),proxy:ls("harcama_proxy",""),lists:ls("harcama_lists",null),auto:ls("harcama_auto",false)};
+if(!CFG.lists){const old=ls("harcama_list",null);CFG.lists=old?{nvidia:old}:{}}
+const lst=p=>CFG.lists[p]&&CFG.lists[p].length?CFG.lists[p]:DEFLS[p];
 if(!CFG.keys.anthropic){try{const o=localStorage.getItem("harcama_apikey");if(o)CFG.keys.anthropic=o}catch(e){}}
 const getKey=()=>CFG.keys[CFG.prov]||"";
-const getModel=()=>CFG.prov==="nvidia"?nvList()[0]:(CFG.models[CFG.prov]||DEFM[CFG.prov]);
+const getModel=()=>CFG.prov==="anthropic"?(CFG.models.anthropic||DEFM.anthropic):lst(CFG.prov)[0];
 const blobB64=blob=>new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(String(fr.result).split(",")[1]);fr.readAsDataURL(blob)});
 function parseJ(t){try{return JSON.parse(t.slice(t.indexOf("{"),t.lastIndexOf("}")+1))}catch(e){throw new Error("Model geçerli JSON döndürmedi; başka bir model dene")}}
-async function post(url,headers,body){
-  try{return await fetch(url,{method:"POST",headers:{"content-type":"application/json",...headers},body:JSON.stringify(body)})}
-  catch(e){const x=new Error("Bağlantı kurulamadı (internet yok, proxy adresi yanlış ya da sağlayıcı tarayıcı erişimini engelliyor)");x.fatal=1;throw x}
+async function post(url,headers,body,ms){
+  const ac=new AbortController(),t=ms?setTimeout(()=>ac.abort(),ms):0;
+  try{return await fetch(url,{method:"POST",signal:ac.signal,headers:{"content-type":"application/json",...headers},body:JSON.stringify(body)})}
+  catch(e){
+    if(ac.signal.aborted){const x=new Error("zaman aşımı");x.timeout=1;throw x}
+    const x=new Error("Bağlantı kurulamadı (internet yok, proxy adresi yanlış ya da sağlayıcı tarayıcı erişimini engelliyor)");x.fatal=1;throw x
+  }finally{clearTimeout(t)}
 }
 async function nvidiaOne(m,key,prompt,b64){
   const url=CFG.proxy||"https://integrate.api.nvidia.com/v1/chat/completions",H={Authorization:"Bearer "+key,Accept:"application/json"};
+  const P=b=>post(url,H,b,45000);
   const mk=c=>({model:m,messages:[{role:"user",content:c}],max_tokens:4000,temperature:.1,stream:false,...(/qwen3\.5|kimi/.test(m)?{chat_template_kwargs:{thinking:false}}:{})});
-  let res=await post(url,H,mk([{type:"text",text:prompt},{type:"image_url",image_url:{url:"data:image/jpeg;base64,"+b64}}]));
-  if(res.status===400)res=await post(url,H,mk(prompt+` <img src="data:image/jpeg;base64,${b64}" />`));
+  let res=await P(mk([{type:"text",text:prompt},{type:"image_url",image_url:{url:"data:image/jpeg;base64,"+b64}}]));
+  if(res.status===400)res=await P(mk(prompt+` <img src="data:image/jpeg;base64,${b64}" />`));
   if(res.status===401||res.status===403){const e=new Error("anahtar geçersiz ("+res.status+")");e.fatal=1;throw e}
   if(!res.ok){const e=new Error(String(res.status));e.gone=res.status===410||res.status===404;throw e}
   const d=await res.json();return parseJ((d.choices&&d.choices[0]&&d.choices[0].message.content)||"");
 }
-async function nvidiaTry(key,prompt,b64){
-  let list=nvList().slice();const good=ls("harcama_good","");
+async function geminiOne(m,key,prompt,b64){
+  const url="https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(m)+":generateContent";
+  const res=await post(url,{"x-goog-api-key":key},{contents:[{parts:[{text:prompt},{inline_data:{mime_type:"image/jpeg",data:b64}}]}],generationConfig:{temperature:.1,responseMimeType:"application/json"}},45000);
+  if(!res.ok){
+    const t=await res.text().catch(()=>"");
+    if(res.status===403||res.status===401||(res.status===400&&/API key|API_KEY/i.test(t))){const e=new Error("anahtar geçersiz ya da erişim yok ("+res.status+")");e.fatal=1;throw e}
+    const e=new Error(String(res.status));e.gone=res.status===404;throw e;
+  }
+  const d=await res.json();
+  const parts=(d.candidates&&d.candidates[0]&&d.candidates[0].content&&d.candidates[0].content.parts)||[];
+  return parseJ(parts.map(p=>p.text||"").join(""));
+}
+async function anthropicOne(key,prompt,b64){
+  const m=CFG.models.anthropic||DEFM.anthropic;
+  const res=await post("https://api.anthropic.com/v1/messages",{"x-api-key":key,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
+    {model:m,max_tokens:4000,messages:[{role:"user",content:[{type:"image",source:{type:"base64",media_type:"image/jpeg",data:b64}},{type:"text",text:prompt}]}]},60000);
+  if(!res.ok){const e=new Error("hata "+res.status+(res.status===401?" (anahtar geçersiz)":""));e.fatal=1;throw e}
+  const d=await res.json();USED="Anthropic · "+m;return parseJ((d.content||[]).map(c=>c.text||"").join(""));
+}
+async function tryModels(p,fn){
+  let list=lst(p).slice();const gk="harcama_good_"+p,dk="harcama_dead_"+p,good=ls(gk,"");
   if(good&&list.includes(good))list=[good,...list.filter(x=>x!==good)];
-  const dead=ls("harcama_dead",{}),now=Date.now();
+  const dead=ls(dk,{}),now=Date.now();
   let live=list.filter(x=>!(dead[x]&&now-dead[x]<864e5));if(!live.length)live=list;
   const errs=[];
   for(const m of live){
-    msg("Okunuyor: "+m.split("/").pop()+"…");
-    try{const r=await nvidiaOne(m,key,prompt,b64);USED=m;lsset("harcama_good",m);return r}
-    catch(e){if(e.fatal)throw e;errs.push(m.split("/").pop()+" "+e.message);if(e.gone){dead[m]=now;lsset("harcama_dead",dead)}}
+    msg("Okunuyor ("+PN[p]+"): "+m.split("/").pop()+"…");
+    try{const r=await fn(m);USED=PN[p]+" · "+m;lsset(gk,m);return r}
+    catch(e){if(e.fatal)throw e;errs.push(m.split("/").pop()+" "+e.message);if(e.gone){dead[m]=now;lsset(dk,dead)}}
   }
-  throw new Error("Hiçbir NVIDIA modeli yanıt vermedi → "+errs.join("; "));
+  throw new Error("hiçbir model yanıt vermedi → "+errs.join("; "));
+}
+function callProv(p,key,prompt,b64){
+  if(p==="nvidia")return tryModels(p,m=>nvidiaOne(m,key,prompt,b64));
+  if(p==="gemini")return tryModels(p,m=>geminiOne(m,key,prompt,b64));
+  return anthropicOne(key,prompt,b64);
 }
 async function callClaude(prompt,blob){
-  const key=getKey();if(!key)throw new Error("API anahtarı girilmemiş");
-  USED="";const b64=await blobB64(blob),m=getModel();
-  if(CFG.prov==="nvidia")return nvidiaTry(key,prompt,b64);
-  const res=await post("https://api.anthropic.com/v1/messages",{"x-api-key":key,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
-    {model:m,max_tokens:4000,messages:[{role:"user",content:[{type:"image",source:{type:"base64",media_type:"image/jpeg",data:b64}},{type:"text",text:prompt}]}]});
-  if(!res.ok)throw new Error("Anthropic hatası "+res.status+(res.status===401?" (anahtar geçersiz)":""));
-  const d=await res.json();return parseJ((d.content||[]).map(c=>c.text||"").join(""));
+  USED="";const b64=await blobB64(blob);
+  const order=[CFG.prov];
+  if(CFG.auto)["nvidia","gemini"].forEach(p=>{if(p!==CFG.prov&&CFG.keys[p])order.push(p)});
+  const errs=[];
+  for(const p of order){
+    const key=CFG.keys[p];
+    if(!key){errs.push(PN[p]+": anahtar girilmemiş");continue}
+    try{return await callProv(p,key,prompt,b64)}
+    catch(e){errs.push(PN[p]+": "+e.message)}
+  }
+  throw new Error(errs.join(" | "));
 }
 sample={json:(p,o)=>callClaude(p,o.images[0])};
 dl={save:async({filename,data})=>{const a=document.createElement("a");a.href=URL.createObjectURL(data);a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}};
 let shown="anthropic";
 function stash(){
   CFG.keys[shown]=$("#keyin").value.trim();
-  if(shown==="nvidia"){CFG.proxy=$("#pxin").value.trim();CFG.list=$("#mlist").value.split("\n").map(x=>x.trim()).filter(Boolean)}
-  else CFG.models[shown]=$("#modin").value.trim();
+  if(shown==="anthropic")CFG.models.anthropic=$("#modin").value.trim();
+  else CFG.lists[shown]=$("#mlist").value.split("\n").map(x=>x.trim()).filter(Boolean);
+  if(shown==="nvidia")CFG.proxy=$("#pxin").value.trim();
+  CFG.auto=$("#auto").checked;
 }
 function fillKey(){
   shown=$("#prov").value;
-  $("#keyin").value=CFG.keys[shown]||"";$("#modin").value=CFG.models[shown]||DEFM[shown];
+  $("#keyin").value=CFG.keys[shown]||"";$("#modin").value=CFG.models.anthropic||DEFM.anthropic;
   $("#keyhint").textContent=HINT[shown];$("#pxw").hidden=shown!=="nvidia";$("#pxin").value=CFG.proxy||"";
-  $("#mw").hidden=shown==="nvidia";$("#lw").hidden=shown!=="nvidia";$("#mlist").value=nvList().join("\n");
+  $("#mw").hidden=shown!=="anthropic";$("#lw").hidden=shown==="anthropic";
+  if(shown!=="anthropic")$("#mlist").value=lst(shown).join("\n");
+  $("#auto").checked=!!CFG.auto;
   $("#mods").innerHTML=MODS.anthropic.map(x=>`<option value="${x}">`).join("");
 }
 function openKey(){$("#prov").value=CFG.prov;fillKey();$("#dkey").showModal()}
 $("#key").onclick=openKey;
-const showVer=()=>{$("#ver").textContent="v5 · "+(CFG.prov==="nvidia"?"NVIDIA":"Anthropic")};showVer();
+const showVer=()=>{$("#ver").textContent="v7 · "+PN[CFG.prov]};showVer();
 $("#prov").onchange=()=>{stash();fillKey()};
-$("#mreset").onclick=()=>{$("#mlist").value=DEFL.join("\n")};
+$("#mreset").onclick=()=>{if(shown!=="anthropic")$("#mlist").value=DEFLS[shown].join("\n")};
 $("#keyx").onclick=()=>$("#dkey").close();
-$("#keys").onclick=()=>{stash();CFG.prov=shown;lsset("harcama_prov",CFG.prov);lsset("harcama_keys",CFG.keys);lsset("harcama_models",CFG.models);lsset("harcama_proxy",CFG.proxy);lsset("harcama_list",CFG.list);lsset("harcama_dead",{});$("#dkey").close();showVer();msg("Kaydedildi: "+(CFG.prov==="nvidia"?"NVIDIA":"Anthropic")+" · "+getModel())};
+$("#keys").onclick=()=>{
+  stash();CFG.prov=shown;
+  lsset("harcama_prov",CFG.prov);lsset("harcama_keys",CFG.keys);lsset("harcama_models",CFG.models);lsset("harcama_proxy",CFG.proxy);lsset("harcama_lists",CFG.lists);lsset("harcama_auto",CFG.auto);
+  ["nvidia","gemini"].forEach(p=>lsset("harcama_dead_"+p,{}));
+  $("#dkey").close();showVer();msg("Kaydedildi: "+PN[CFG.prov]+" · "+getModel()+(CFG.auto?" (otomatik yedek açık)":""));
+};
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 
