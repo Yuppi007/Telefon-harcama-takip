@@ -59,9 +59,14 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 <button class="p" id="fab">📷 Fiş / Fatura Tara</button>
 
 <dialog id="dkey">
-  <div style="font-weight:700;margin-bottom:8px">Anthropic API anahtarı</div>
-  <div class="mut" style="margin-bottom:8px">Fişleri okumak için kendi API anahtarın gerekir (console.anthropic.com). Anahtar yalnızca bu telefonda saklanır ve sadece Anthropic'e gönderilir.</div>
-  <input id="keyin" type="password" placeholder="sk-ant-..." autocomplete="off">
+  <div style="font-weight:700;margin-bottom:8px">Fiş okuma ayarı</div>
+  <label>Sağlayıcı</label>
+  <select id="prov"><option value="anthropic">Anthropic (Claude)</option><option value="nvidia">NVIDIA (build.nvidia.com)</option></select>
+  <label>API anahtarı</label>
+  <input id="keyin" type="password" autocomplete="off" placeholder="anahtar">
+  <label>Model</label>
+  <input id="modin" list="mods" autocomplete="off"><datalist id="mods"></datalist>
+  <div id="keyhint" class="mut" style="margin-bottom:10px"></div>
   <div class="row sp"><button id="keyx">Kapat</button><button class="p" id="keys">Kaydet</button></div>
 </dialog>
 <dialog id="dlg">
@@ -105,23 +110,52 @@ async function savePrefs(){
   try{localStorage.setItem("harcama_prefs",JSON.stringify(P))}catch(e){}
   if(prefDoc){try{await prefDoc.set({json:JSON.stringify(P)})}catch(e){}}
 }
-const MODEL="claude-sonnet-5-5";
-const getKey=()=>{try{return localStorage.getItem("harcama_apikey")||""}catch(e){return ""}};
+const DEFM={anthropic:"claude-sonnet-5-5",nvidia:"meta/llama-3.2-11b-vision-instruct"};
+const MODS={anthropic:["claude-sonnet-5-5","claude-haiku-5-5","claude-opus-5-5"],nvidia:["meta/llama-3.2-11b-vision-instruct","qwen/qwen3.5-397b-a17b","moonshotai/kimi-k2.5"]};
+const HINT={anthropic:"console.anthropic.com adresinden alınır. Kullandıkça ücretlendirilir.",nvidia:"build.nvidia.com'da ücretsiz hesapla alınır (nvapi- ile başlar). Tarayıcı erişimini engellerse çalışmayabilir; o zaman Anthropic'e dön."};
+const ls=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch(e){return d}};
+const lsset=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+let CFG={prov:ls("harcama_prov","anthropic"),keys:ls("harcama_keys",{}),models:ls("harcama_models",{})};
+if(!CFG.keys.anthropic){try{const o=localStorage.getItem("harcama_apikey");if(o)CFG.keys.anthropic=o}catch(e){}}
+const getKey=()=>CFG.keys[CFG.prov]||"";
+const getModel=()=>CFG.models[CFG.prov]||DEFM[CFG.prov];
+const blobB64=blob=>new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(String(fr.result).split(",")[1]);fr.readAsDataURL(blob)});
+function parseJ(t){try{return JSON.parse(t.slice(t.indexOf("{"),t.lastIndexOf("}")+1))}catch(e){throw new Error("Model geçerli JSON döndürmedi; başka bir model dene")}}
+async function post(url,headers,body){
+  try{return await fetch(url,{method:"POST",headers:{"content-type":"application/json",...headers},body:JSON.stringify(body)})}
+  catch(e){throw new Error("Bağlantı kurulamadı (internet yok ya da sağlayıcı tarayıcı erişimini engelliyor)")}
+}
 async function callClaude(prompt,blob){
   const key=getKey();if(!key)throw new Error("API anahtarı girilmemiş");
-  const b64=await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(String(fr.result).split(",")[1]);fr.readAsDataURL(blob)});
-  const res=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",
-    headers:{"content-type":"application/json","x-api-key":key,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
-    body:JSON.stringify({model:MODEL,max_tokens:4000,messages:[{role:"user",content:[{type:"image",source:{type:"base64",media_type:"image/jpeg",data:b64}},{type:"text",text:prompt}]}]})});
-  if(!res.ok)throw new Error("API hatası "+res.status+(res.status===401?" (anahtar geçersiz)":""));
-  const d=await res.json(),t=(d.content||[]).map(c=>c.text||"").join("");
-  return JSON.parse(t.replace(/```json|```/g,"").trim());
+  const b64=await blobB64(blob),m=getModel();
+  if(CFG.prov==="nvidia"){
+    const url="https://integrate.api.nvidia.com/v1/chat/completions",H={Authorization:"Bearer "+key,Accept:"application/json"};
+    const mk=c=>({model:m,messages:[{role:"user",content:c}],max_tokens:4000,temperature:.1,stream:false,...(/qwen3\.5|kimi/.test(m)?{chat_template_kwargs:{thinking:false}}:{})});
+    let res=await post(url,H,mk([{type:"text",text:prompt},{type:"image_url",image_url:{url:"data:image/jpeg;base64,"+b64}}]));
+    if(res.status===400)res=await post(url,H,mk(prompt+` <img src="data:image/jpeg;base64,${b64}" />`));
+    if(!res.ok)throw new Error("NVIDIA hatası "+res.status+(res.status===401||res.status===403?" (anahtar geçersiz)":""));
+    const d=await res.json();return parseJ((d.choices&&d.choices[0]&&d.choices[0].message.content)||"");
+  }
+  const res=await post("https://api.anthropic.com/v1/messages",{"x-api-key":key,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
+    {model:m,max_tokens:4000,messages:[{role:"user",content:[{type:"image",source:{type:"base64",media_type:"image/jpeg",data:b64}},{type:"text",text:prompt}]}]});
+  if(!res.ok)throw new Error("Anthropic hatası "+res.status+(res.status===401?" (anahtar geçersiz)":""));
+  const d=await res.json();return parseJ((d.content||[]).map(c=>c.text||"").join(""));
 }
 sample={json:(p,o)=>callClaude(p,o.images[0])};
 dl={save:async({filename,data})=>{const a=document.createElement("a");a.href=URL.createObjectURL(data);a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}};
-$("#key").onclick=()=>{$("#keyin").value=getKey();$("#dkey").showModal()};
+let shown="anthropic";
+function stash(){CFG.keys[shown]=$("#keyin").value.trim();CFG.models[shown]=$("#modin").value.trim()}
+function fillKey(){
+  shown=$("#prov").value;
+  $("#keyin").value=CFG.keys[shown]||"";$("#modin").value=CFG.models[shown]||DEFM[shown];
+  $("#keyhint").textContent=HINT[shown];
+  $("#mods").innerHTML=MODS[shown].map(x=>`<option value="${x}">`).join("");
+}
+function openKey(){$("#prov").value=CFG.prov;fillKey();$("#dkey").showModal()}
+$("#key").onclick=openKey;
+$("#prov").onchange=()=>{stash();fillKey()};
 $("#keyx").onclick=()=>$("#dkey").close();
-$("#keys").onclick=()=>{try{localStorage.setItem("harcama_apikey",$("#keyin").value.trim())}catch(e){}$("#dkey").close();msg("Anahtar kaydedildi.")};
+$("#keys").onclick=()=>{stash();CFG.prov=shown;lsset("harcama_prov",CFG.prov);lsset("harcama_keys",CFG.keys);lsset("harcama_models",CFG.models);$("#dkey").close();msg("Kaydedildi: "+(CFG.prov==="nvidia"?"NVIDIA":"Anthropic")+" · "+getModel())};
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 
@@ -153,7 +187,7 @@ async function shrink(file){
 $("#fab").onclick=()=>$("#file").click();
 $("#file").onchange=async e=>{
   const f=e.target.files[0];e.target.value="";if(!f)return;
-  if(!getKey()){$("#keyin").value="";$("#dkey").showModal();msg("Önce API anahtarını gir, sonra fişi yeniden çek.");return}
+  if(!getKey()){openKey();msg("Önce API anahtarını gir, sonra fişi yeniden çek.");return}
   if(!sample){msg("Okuma özelliği bu görünümde kullanılamıyor. Elle ekleyebilirsin.");openForm({});return}
   msg("Fiş okunuyor, kalemler çıkarılıyor…");
   try{
