@@ -43,7 +43,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 </head>
 <body>
 <main>
-  <h1>🧾 Harcamalarım</h1>
+  <h1>🧾 Harcamalarım <span class="mut" id="ver"></span></h1>
   <div class="card">
     <div class="row sp"><select id="mon" style="margin:0;width:auto"></select><div class="row"><button id="key">🔑</button><button id="csv">CSV indir</button></div></div>
     <div class="big" id="tot">0,00 ₺</div>
@@ -153,9 +153,10 @@ function fillKey(){
 }
 function openKey(){$("#prov").value=CFG.prov;fillKey();$("#dkey").showModal()}
 $("#key").onclick=openKey;
+const showVer=()=>{$("#ver").textContent="v3 · "+(CFG.prov==="nvidia"?"NVIDIA":"Anthropic")};showVer();
 $("#prov").onchange=()=>{stash();fillKey()};
 $("#keyx").onclick=()=>$("#dkey").close();
-$("#keys").onclick=()=>{stash();CFG.prov=shown;lsset("harcama_prov",CFG.prov);lsset("harcama_keys",CFG.keys);lsset("harcama_models",CFG.models);$("#dkey").close();msg("Kaydedildi: "+(CFG.prov==="nvidia"?"NVIDIA":"Anthropic")+" · "+getModel())};
+$("#keys").onclick=()=>{stash();CFG.prov=shown;lsset("harcama_prov",CFG.prov);lsset("harcama_keys",CFG.keys);lsset("harcama_models",CFG.models);$("#dkey").close();showVer();msg("Kaydedildi: "+(CFG.prov==="nvidia"?"NVIDIA":"Anthropic")+" · "+getModel())};
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 
