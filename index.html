@@ -66,6 +66,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
   <input id="keyin" type="password" autocomplete="off" placeholder="anahtar">
   <label>Model</label>
   <input id="modin" list="mods" autocomplete="off"><datalist id="mods"></datalist>
+  <div id="pxw"><label>Proxy adresi (NVIDIA için, isteğe bağlı)</label><input id="pxin" placeholder="https://xxxx.workers.dev" autocomplete="off"></div>
   <div id="keyhint" class="mut" style="margin-bottom:10px"></div>
   <div class="row sp"><button id="keyx">Kapat</button><button class="p" id="keys">Kaydet</button></div>
 </dialog>
@@ -115,7 +116,7 @@ const MODS={anthropic:["claude-sonnet-5-5","claude-haiku-5-5","claude-opus-5-5"]
 const HINT={anthropic:"console.anthropic.com adresinden alınır. Kullandıkça ücretlendirilir.",nvidia:"build.nvidia.com'da ücretsiz hesapla alınır (nvapi- ile başlar). Tarayıcı erişimini engellerse çalışmayabilir; o zaman Anthropic'e dön."};
 const ls=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch(e){return d}};
 const lsset=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-let CFG={prov:ls("harcama_prov","anthropic"),keys:ls("harcama_keys",{}),models:ls("harcama_models",{})};
+let CFG={prov:ls("harcama_prov","anthropic"),keys:ls("harcama_keys",{}),models:ls("harcama_models",{}),proxy:ls("harcama_proxy","")};
 if(!CFG.keys.anthropic){try{const o=localStorage.getItem("harcama_apikey");if(o)CFG.keys.anthropic=o}catch(e){}}
 const getKey=()=>CFG.keys[CFG.prov]||"";
 const getModel=()=>CFG.models[CFG.prov]||DEFM[CFG.prov];
@@ -129,7 +130,7 @@ async function callClaude(prompt,blob){
   const key=getKey();if(!key)throw new Error("API anahtarı girilmemiş");
   const b64=await blobB64(blob),m=getModel();
   if(CFG.prov==="nvidia"){
-    const url="https://integrate.api.nvidia.com/v1/chat/completions",H={Authorization:"Bearer "+key,Accept:"application/json"};
+    const url=CFG.proxy||"https://integrate.api.nvidia.com/v1/chat/completions",H={Authorization:"Bearer "+key,Accept:"application/json"};
     const mk=c=>({model:m,messages:[{role:"user",content:c}],max_tokens:4000,temperature:.1,stream:false,...(/qwen3\.5|kimi/.test(m)?{chat_template_kwargs:{thinking:false}}:{})});
     let res=await post(url,H,mk([{type:"text",text:prompt},{type:"image_url",image_url:{url:"data:image/jpeg;base64,"+b64}}]));
     if(res.status===400)res=await post(url,H,mk(prompt+` <img src="data:image/jpeg;base64,${b64}" />`));
@@ -144,19 +145,19 @@ async function callClaude(prompt,blob){
 sample={json:(p,o)=>callClaude(p,o.images[0])};
 dl={save:async({filename,data})=>{const a=document.createElement("a");a.href=URL.createObjectURL(data);a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}};
 let shown="anthropic";
-function stash(){CFG.keys[shown]=$("#keyin").value.trim();CFG.models[shown]=$("#modin").value.trim()}
+function stash(){CFG.keys[shown]=$("#keyin").value.trim();CFG.models[shown]=$("#modin").value.trim();if(shown==="nvidia")CFG.proxy=$("#pxin").value.trim()}
 function fillKey(){
   shown=$("#prov").value;
   $("#keyin").value=CFG.keys[shown]||"";$("#modin").value=CFG.models[shown]||DEFM[shown];
-  $("#keyhint").textContent=HINT[shown];
+  $("#keyhint").textContent=HINT[shown];$("#pxw").hidden=shown!=="nvidia";$("#pxin").value=CFG.proxy||"";
   $("#mods").innerHTML=MODS[shown].map(x=>`<option value="${x}">`).join("");
 }
 function openKey(){$("#prov").value=CFG.prov;fillKey();$("#dkey").showModal()}
 $("#key").onclick=openKey;
-const showVer=()=>{$("#ver").textContent="v3 · "+(CFG.prov==="nvidia"?"NVIDIA":"Anthropic")};showVer();
+const showVer=()=>{$("#ver").textContent="v4 · "+(CFG.prov==="nvidia"?"NVIDIA":"Anthropic")};showVer();
 $("#prov").onchange=()=>{stash();fillKey()};
 $("#keyx").onclick=()=>$("#dkey").close();
-$("#keys").onclick=()=>{stash();CFG.prov=shown;lsset("harcama_prov",CFG.prov);lsset("harcama_keys",CFG.keys);lsset("harcama_models",CFG.models);$("#dkey").close();showVer();msg("Kaydedildi: "+(CFG.prov==="nvidia"?"NVIDIA":"Anthropic")+" · "+getModel())};
+$("#keys").onclick=()=>{stash();CFG.prov=shown;lsset("harcama_prov",CFG.prov);lsset("harcama_keys",CFG.keys);lsset("harcama_models",CFG.models);lsset("harcama_proxy",CFG.proxy);$("#dkey").close();showVer();msg("Kaydedildi: "+(CFG.prov==="nvidia"?"NVIDIA":"Anthropic")+" · "+getModel())};
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 
